@@ -1091,7 +1091,7 @@ function paid(a){return r2(a.pagos.reduce(function(s,p){return s+p.monto},0))}
 function debt(a){return a.anulado?0:Math.max(0,r2(a.total-paid(a)))}
 function sync(){var list=read(RK,[]),db=load(),ch=false;if(broken||!Array.isArray(list))return db;
  list.forEach(function(r){var k=r.id+'|'+r.date,a=db[k],n={id:r.id,fecha:r.date,cliente:String(r.businessName||'Sin nombre').trim(),total:r2(+r.total||0),detalle:(r.items||[]).map(function(i){return i.qty+'x '+i.desc}).join(', ')};
-  if(!a){n.pagos=[];db[k]=n;ch=true}else if(a.total!==n.total||a.cliente!==n.cliente||a.detalle!==n.detalle){Object.assign(a,n);ch=true}});
+  if(!a){n.pagos=[];db[k]=n;ch=true}else if(a.total!==n.total||a.cliente!==n.cliente||a.detalle!==n.detalle){Object.assign(a,n);if(debt(a)>0)a.archivado=false;ch=true}});
  if(ch)save(db);return db}
 window.gpCobExport=function(){return sync()};
 window.gpCobImport=function(inc){if(!inc||typeof inc!=='object')return;var db=load();
@@ -1104,10 +1104,10 @@ function close(){if(sheet){sheet.remove();sheet=null}}
 function card(k,a){var d=debt(a),p=paid(a),late=d>0&&a.vence&&a.vence<iso(Date.now());
  var st=a.anulado?['Anulado','#64748b']:d===0?['Pagado','#15803d']:p>0?['Pago parcial','#b45309']:['Sin pagar','#b91c1c'];
  return '<button class="gpc-item" data-k="'+esc(k)+'" style="border-left-color:'+st[1]+'"><span><b>'+esc(a.cliente)+'</b><small>'+day(a.fecha)+' - '+esc(a.id)+'</small><small style="color:'+st[1]+'">'+st[0]+(late?' - VENCIDO':'')+(d&&a.vence?' - cobrar '+a.vence.split('-').reverse().join('/'):'')+'</small></span><span class="r"><b>'+$$(d||p)+'</b><small>'+(d?'resta de ':'pagado de ')+$$(a.total)+'</small></span></button>'}
-function draw(){if(!box)return;var db=sync(),keys=Object.keys(db).sort(function(x,y){return db[y].fecha-db[x].fecha}),owe=0,week=0,since=Date.now()-7*864e5,h='';
- keys.forEach(function(k){owe+=debt(db[k]);db[k].pagos.forEach(function(p){if(p.fecha>=since)week+=p.monto})});
- box.querySelector('.gpc-sum').innerHTML='<div><small>Por cobrar</small><b>'+$$(r2(owe))+'</b></div><div><small>Cobrado en 7 días</small><b>'+$$(r2(week))+'</b></div>';
- var f=keys.filter(function(k){var a=db[k];if(q&&(a.cliente+' '+a.id).toLowerCase().indexOf(q)<0)return false;
+function draw(){if(!box)return;var db=sync(),keys=Object.keys(db).sort(function(x,y){return db[y].fecha-db[x].fecha}),owe=0,got=0,h='';
+ keys.forEach(function(k){owe+=debt(db[k]);db[k].pagos.forEach(function(p){if(!p.cerrado)got+=p.monto})});
+ box.querySelector('.gpc-sum').innerHTML='<div><small>Por cobrar</small><b>'+$$(r2(owe))+'</b></div><div><small>Cobrado</small><b>'+$$(r2(got))+'</b></div>';
+ var f=keys.filter(function(k){var a=db[k];if(a.archivado)return false;if(q&&(a.cliente+' '+a.id).toLowerCase().indexOf(q)<0)return false;
   return view==='pend'?debt(a)>0:view==='pag'?!a.anulado&&debt(a)===0:true});
  if(view==='cli'){var g={};f.forEach(function(k){var n=db[k].cliente.toLowerCase();(g[n]=g[n]||[]).push(k)});
   Object.keys(g).map(function(n){return {l:g[n],d:r2(g[n].reduce(function(s,k){return s+debt(db[k])},0))}}).sort(function(a,b){return b.d-a.d}).forEach(function(c){
@@ -1137,9 +1137,14 @@ function detail(k){close();var a=sync()[k];if(!a)return;var d=debt(a);
 function backup(){var o={date:new Date().toISOString(),localItems:read('vendedores_local_items',[]),sessionReceipts:read(RK,[]),savedClients:read('vendedores_saved_clients',[]),cobranzas:sync()};
  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'}));a.download='Backup_GP_Cobranzas_'+iso(Date.now())+'.json';a.click();
  if(window.gpBackupDrive)window.gpBackupDrive(o)}
+function reset(){var db=sync(),n=0,t=0;Object.keys(db).forEach(function(k){var a=db[k];if(!a.archivado&&debt(a)===0)n++;a.pagos.forEach(function(p){if(!p.cerrado)t+=p.monto})});
+ if(!n&&!t){alert('No hay cobranzas terminadas para borrar.');return}
+ if(!confirm('Se van a borrar '+n+' cuentas pagadas o anuladas y "Cobrado" vuelve a $ 0. Las deudas pendientes NO se borran. Antes se guarda una copia. ¿Continuar?'))return;
+ backup();db=load();Object.keys(db).forEach(function(k){var a=db[k];if(debt(a)===0)a.archivado=true;a.pagos.forEach(function(p){p.cerrado=true})});
+ if(save(db)){view='pend';draw()}}
 window.gpCobranzas=function(){if(box)return;
- box=node('<div class="gpc"><header><h2>Cobranzas</h2><button data-a="x">Volver</button></header><div class="gpc-sum"></div><input type="search" placeholder="Buscar cliente o recibo"><nav><button data-v="pend">Deben</button><button data-v="pag">Pagados</button><button data-v="cli">Clientes</button><button data-v="all">Todos</button></nav><div class="gpc-list"></div><footer><button data-a="bk">Guardar copia</button><label>Restaurar copia<input type="file" accept=".json" hidden></label></footer></div>');
- q='';box.onclick=function(e){var t=e.target.closest('button');if(!t)return;if(t.dataset.a==='x'){box.remove();box=null}else if(t.dataset.a==='bk')backup();else if(t.dataset.v){view=t.dataset.v;draw()}else if(t.dataset.k)detail(t.dataset.k)};
+ box=node('<div class="gpc"><header><h2>Cobranzas</h2><button data-a="x">Volver</button></header><div class="gpc-sum"></div><input type="search" placeholder="Buscar cliente o recibo"><nav><button data-v="pend">Deben</button><button data-v="pag">Pagados</button><button data-v="cli">Clientes</button><button data-v="all">Todos</button></nav><div class="gpc-list"></div><footer><button data-a="reset" style="background:#b91c1c;color:#fff">Borrar cobradas y empezar de nuevo</button></footer><footer><button data-a="bk">Guardar copia</button><label>Restaurar copia<input type="file" accept=".json" hidden></label></footer></div>');
+ q='';box.onclick=function(e){var t=e.target.closest('button');if(!t)return;if(t.dataset.a==='x'){box.remove();box=null}else if(t.dataset.a==='bk')backup();else if(t.dataset.a==='reset')reset();else if(t.dataset.v){view=t.dataset.v;draw()}else if(t.dataset.k)detail(t.dataset.k)};
  box.querySelector('[type=search]').oninput=function(){q=this.value.trim().toLowerCase();draw()};
  box.querySelector('[type=file]').onchange=function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(){try{var o=JSON.parse(r.result);if(!o.cobranzas)throw 0;window.gpCobImport(o.cobranzas);alert('Cobranzas restauradas')}catch(e){alert('Ese archivo no tiene cobranzas.')}};r.readAsText(f);this.value=''};
  document.body.appendChild(box);draw()};
